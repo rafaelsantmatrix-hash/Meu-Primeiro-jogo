@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Defesa do Castelo</title>
+<style>
+  html,body{margin:0;height:100%;background:#1f3a1f;overflow:hidden;touch-action:none;font-family:sans-serif}
+  canvas{display:block;width:100%;height:100%}
+  #ui{position:fixed;left:0;right:0;bottom:0;display:flex;gap:6px;padding:6px}
+  button{flex:1;padding:12px 4px;font-size:13px;border:0;border-radius:8px;background:#f1c40f;font-weight:bold}
+  button:disabled{opacity:.4}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="ui">
+  <button id="bDmg"></button>
+  <button id="bArc"></button>
+  <button id="bRep"></button>
+</div>
+<script>
+const c = document.getElementById('c'), g = c.getContext('2d');
+let W, H, castleTop;
+function resize(){ W = c.width = innerWidth; H = c.height = innerHeight; castleTop = H - 140; }
+resize(); addEventListener('resize', resize);
+
+let st;
+function reset(){
+  st = { hp:100, gold:0, wave:1, enemies:[], arrows:[], spawned:0, toSpawn:5,
+         spawnT:0, dmg:1, archers:0, archerT:0, over:false };
+}
+reset();
+
+const cx = () => W / 2;
+const cy = () => castleTop;
+
+function shoot(tx, ty){
+  const a = Math.atan2(ty - cy(), tx - cx());
+  st.arrows.push({ x: cx(), y: cy(), vx: Math.cos(a)*700, vy: Math.sin(a)*700 });
+}
+
+c.addEventListener('pointerdown', e => {
+  if (st.over){ reset(); return; }
+  shoot(e.clientX, e.clientY);
+});
+
+// Botões de upgrade
+const bDmg = document.getElementById('bDmg');
+const bArc = document.getElementById('bArc');
+const bRep = document.getElementById('bRep');
+const costDmg = () => 10 * st.dmg;
+const costArc = () => 15 * (st.archers + 1);
+const costRep = () => 20;
+
+bDmg.onclick = () => { if (st.gold >= costDmg()){ st.gold -= costDmg(); st.dmg++; } };
+bArc.onclick = () => { if (st.gold >= costArc()){ st.gold -= costArc(); st.archers++; } };
+bRep.onclick = () => { if (st.gold >= costRep() && st.hp < 100){ st.gold -= costRep(); st.hp = Math.min(100, st.hp + 30); } };
+
+function spawnEnemy(){
+  const hp = 1 + Math.floor(st.wave / 3);
+  st.enemies.push({
+    x: 30 + Math.random() * (W - 60), y: -20,
+    speed: 35 + st.wave * 5, hp, maxHp: hp
+  });
+}
+
+function update(dt){
+  if (st.over) return;
+
+  // Spawn de inimigos
+  if (st.spawned < st.toSpawn){
+    st.spawnT -= dt;
+    if (st.spawnT <= 0){ spawnEnemy(); st.spawned++; st.spawnT = Math.max(0.4, 1.4 - st.wave * 0.08); }
+  } else if (st.enemies.length === 0){
+    st.wave++; st.spawned = 0; st.toSpawn = 5 + st.wave * 2;
+  }
+
+  // Arqueiros automáticos
+  if (st.archers > 0 && st.enemies.length){
+    st.archerT -= dt;
+    if (st.archerT <= 0){
+      st.archerT = 1.2 / st.archers;
+      let n = st.enemies[0];
+      for (const e of st.enemies) if (e.y > n.y) n = e;
+      shoot(n.x, n.y);
+    }
+  }
+
+  // Flechas
+  for (const a of st.arrows){
+    a.x += a.vx * dt; a.y += a.vy * dt;
+    for (const e of st.enemies){
+      if (!a.dead && Math.hypot(e.x - a.x, e.y - a.y) < 20){
+        e.hp -= st.dmg; a.dead = true;
+      }
+    }
+    if (a.x < -20 || a.x > W + 20 || a.y < -20 || a.y > H + 20) a.dead = true;
+  }
+  st.arrows = st.arrows.filter(a => !a.dead);
+
+  // Inimigos
+  for (const e of st.enemies){
+    e.y += e.speed * dt;
+    if (e.y >= castleTop){ st.hp -= 10; e.hp = 0; e.hit = true; }
+  }
+  for (const e of st.enemies) if (e.hp <= 0 && !e.hit) st.gold += 3;
+  st.enemies = st.enemies.filter(e => e.hp > 0);
+
+  if (st.hp <= 0){ st.hp = 0; st.over = true; }
+}
+
+function draw(){
+  g.fillStyle = '#2e5a2e'; g.fillRect(0, 0, W, H);
+
+  // Castelo
+  const w = Math.min(160, W * 0.4);
+  const x0 = cx() - w/2;
+  g.fillStyle = '#9a9a9a'; g.fillRect(x0, castleTop, w, H - castleTop);
+  g.fillStyle = '#7d7d7d';
+  for (let i = 0; i < 5; i++) g.fillRect(x0 + i * (w/5) + 2, castleTop - 14, w/5 - 6, 14);
+  g.fillStyle = '#4a2f1a'; g.fillRect(cx() - 14, castleTop + 25, 28, 40);
+
+  // Inimigos
+  for (const e of st.enemies){
+    g.fillStyle = '#c0392b'; g.beginPath(); g.arc(e.x, e.y, 14, 0, 7); g.fill();
+    g.fillStyle = '#000'; g.fillRect(e.x - 14, e.y - 24, 28, 4);
+    g.fillStyle = '#2ecc71'; g.fillRect(e.x - 14, e.y - 24, 28 * e.hp / e.maxHp, 4);
+  }
+
+  // Flechas
+  g.strokeStyle = '#fff'; g.lineWidth = 3;
+  for (const a of st.arrows){
+    g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(a.x - a.vx * 0.03, a.y - a.vy * 0.03); g.stroke();
+  }
+
+  // HUD
+  g.fillStyle = '#fff'; g.font = 'bold 18px sans-serif'; g.textAlign = 'left';
+  g.fillText('Onda ' + st.wave, 12, 28);
+  g.fillText('Ouro: ' + st.gold, 12, 52);
+  g.fillStyle = '#000'; g.fillRect(W - 132, 14, 120, 16);
+  g.fillStyle = '#e74c3c'; g.fillRect(W - 132, 14, 120 * st.hp / 100, 16);
+  g.fillStyle = '#fff'; g.font = '12px sans-serif'; g.textAlign = 'right';
+  g.fillText('Castelo ' + st.hp + '/100', W - 14, 44);
+
+  if (st.over){
+    g.fillStyle = 'rgba(0,0,0,.7)'; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#fff'; g.textAlign = 'center';
+    g.font = 'bold 32px sans-serif'; g.fillText('Castelo destruído!', W/2, H/2 - 20);
+    g.font = '18px sans-serif';
+    g.fillText('Você chegou à onda ' + st.wave, W/2, H/2 + 12);
+    g.fillText('Toque para jogar de novo', W/2, H/2 + 44);
+  }
+
+  // Textos dos botões
+  bDmg.textContent = '⚔️ Dano ' + st.dmg + '\n(' + costDmg() + ')';
+  bArc.textContent = '🏹 Arqueiro ' + st.archers + '\n(' + costArc() + ')';
+  bRep.textContent = '🔧 Reparar\n(' + costRep() + ')';
+  bDmg.disabled = st.gold < costDmg();
+  bArc.disabled = st.gold < costArc();
+  bRep.disabled = st.gold < costRep() || st.hp >= 100;
+}
+
+let last = performance.now();
+function loop(t){
+  const dt = Math.min(0.05, (t - last) / 1000); last = t;
+  update(dt); draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
